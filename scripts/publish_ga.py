@@ -1,10 +1,10 @@
 """Publish tested GA candidates transactionally; failure preserves the previous release."""
 import argparse
-import logging
 
 from psycopg2 import sql
 
 from ingest_market_data import warehouse_connection
+from pipeline_logging import configure_logging, get_context_logger
 
 MARTS = ("market_overview", "latest_tickers", "symbol_history")
 
@@ -35,13 +35,24 @@ def publish(batch_id):
                     ON CONFLICT(singleton) DO UPDATE SET batch_id = EXCLUDED.batch_id,
                       captured_at = EXCLUDED.captured_at, published_at = CURRENT_TIMESTAMP
                 """, (batch_id, batch[0]))
-        logging.info("Published GA batch %s", batch_id)
+        get_context_logger(
+            __name__, batch_id=batch_id, stage="publish", status="SUCCEEDED", mart_count=len(MARTS)
+        ).info("ga_published")
+    except Exception as exc:
+        get_context_logger(
+            __name__,
+            batch_id=batch_id,
+            stage="publish",
+            status="FAILED",
+            error_type=type(exc).__name__,
+        ).exception("publication_failed")
+        raise
     finally:
         conn.close()
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
+    configure_logging()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--batch-id", required=True)
     publish(parser.parse_args().batch_id)
