@@ -205,6 +205,33 @@ LIMIT 10;
 
 Unit tests: `python -m unittest discover -s tests -v`. CI chạy lint Python và integration test với PostgreSQL 15, dữ liệu giả lập tách khỏi dữ liệu thị trường thật. Script smoke chỉ chạy trên database disposable đã init.
 
+### Reliability guarantees và runbook chạy lại
+
+Pipeline được thiết kế theo execution contract sau:
+
+```text
+run_id -> batch_id -> Bronze immutable -> dbt build/tests -> GA candidate -> atomic GA publish
+```
+
+| Tình huống | Hành vi đảm bảo |
+|---|---|
+| Airflow retry cùng `run_id` | Ingestion kiểm tra `bronze.ingestion_batches`; batch đã commit được giữ nguyên, không insert snapshot thứ hai |
+| Timeout, connection error, HTTP 429/5xx | Requests retry hữu hạn; Airflow retry thêm với exponential backoff, tối đa 2 lần và delay tối đa 15 phút |
+| Payload rỗng, trùng symbol, thiếu active Spot ticker | Fail ngay, không retry vô hạn và không publish |
+| dbt quality/freshness failure | `publish_ga` không chạy; raw/Silver vẫn có evidence để điều tra |
+| Lỗi giữa lúc GA publish | PostgreSQL rollback toàn transaction; `ga.publication_status` vẫn trỏ tới release thành công trước đó |
+
+Mỗi log Python có JSON context tối thiểu gồm `batch_id`, `stage`, `status`, `record_count` hoặc `error_type`; payload và secret không ghi vào log. Với Airflow, dbt lưu `manifest.json` và `run_results.json` dưới `/opt/airflow/logs/dbt_quality/<sanitized-run-id>/`, còn CI upload `dbt_project/target/` khi có artifact.
+
+Khi cần chạy lại:
+
+1. Nếu task của một DagRun thất bại, retry/clear task trong **chính DagRun đó** để giữ nguyên `run_id`/`batch_id` và snapshot semantics.
+2. Không trigger một DagRun mới để “retry cùng batch”; run mới có `batch_id` mới và là snapshot mới.
+3. Với CLI, pause DAG trước, dùng cùng `--batch-id` cho ingestion, dbt và publish; chạy lại publish chỉ sau khi `dbt build` thành công.
+4. Kiểm tra release hiện tại bằng `SELECT * FROM ga.publication_status;` trước và sau khi xử lý lỗi.
+
+Phạm vi portfolio này chưa bao gồm alerting service, cloud secrets manager, production TLS, incremental dbt materialization, partitioning hoặc backup/PITR. Đây là các bước mở rộng sau khi reliability core được chứng minh bằng test.
+
 ## Dashboard Power BI
 
 Xem [xác nhận Docker/Airflow và kết nối MCP local](docs/RUNTIME_AND_MCP.md) để tiếp tục kiểm tra runtime trên Windows.
