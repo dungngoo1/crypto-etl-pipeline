@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import subprocess
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 
 import psycopg2
@@ -53,7 +54,11 @@ def main():
             assert cur.fetchone()[0] == 2
             cur.execute("SELECT volume_quote_24h FROM ga.market_overview WHERE batch_id=%s AND quote_asset='USDT'", (BATCH_ID,))
             assert cur.fetchone()[0] == 1000, "Never sum BTC and USDT volumes"
-            cur.execute("SELECT extract(milliseconds FROM snapshot_timestamp)::numeric % 1000 FROM silver.stg_crypto_tickers LIMIT 1")
+            cur.execute(
+                "SELECT extract(milliseconds FROM snapshot_timestamp)::numeric %% 1000 "
+                "FROM silver.stg_crypto_tickers WHERE batch_id=%s LIMIT 1",
+                (BATCH_ID,),
+            )
             assert cur.fetchone()[0] == 123, "Preserve milliseconds"
             cur.execute("SELECT batch_id FROM ga.publication_status")
             previous = cur.fetchone()[0]
@@ -95,7 +100,27 @@ def main():
     finally:
         conn.close()
     publish(second_batch)
-    print("PASS: idempotency, coverage, quote isolation, milliseconds, preflight and mid-transaction rollback")
+
+    quality_batch = "fixture__quality_failure"
+    invalid_records = deepcopy(records)
+    invalid_records[0]["lastPrice"] = "-1"
+    load_to_bronze(invalid_records, metadata, quality_batch, NOW + timedelta(seconds=2), NOW + timedelta(seconds=2))
+    try:
+        run_dbt(quality_batch)
+    except subprocess.CalledProcessError:
+        pass
+    else:
+        raise AssertionError("Invalid data must fail the dbt quality gate")
+
+    conn = warehouse_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT batch_id FROM ga.publication_status")
+            assert cur.fetchone()[0] == second_batch, "Quality failure must preserve the last GA release"
+    finally:
+        conn.close()
+
+    print("PASS: idempotency, coverage, quote isolation, milliseconds, preflight, rollback and quality gate")
 
 
 if __name__ == "__main__":
