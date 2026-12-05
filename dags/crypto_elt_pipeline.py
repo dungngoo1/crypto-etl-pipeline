@@ -8,6 +8,7 @@ DBT = "cd /opt/airflow/dbt_project && /opt/dbt/bin/dbt"
 with DAG(
     dag_id="crypto_medallion_elt_pipeline",
     default_args={"owner": "dungngo", "retries": 2, "retry_delay": timedelta(minutes=2),
+                  "retry_exponential_backoff": True, "max_retry_delay": timedelta(minutes=15),
                   "email_on_failure": False, "email_on_retry": False},
     description="All Binance spot tickers: Bronze -> Silver -> Gold -> tested GA -> Power BI",
     schedule_interval="@hourly",
@@ -27,8 +28,11 @@ with DAG(
     )
     build = BashOperator(
         task_id="build_and_test_medallion",
-        bash_command=f'{DBT} build --profiles-dir . --vars "$DBT_VARS"',
-        env={"DBT_VARS": '{{ {"batch_id": run_id} | tojson }}'},
+        bash_command=f'{DBT} build --profiles-dir . --target-path "$DBT_TARGET" --vars "$DBT_VARS"',
+        env={
+            "DBT_TARGET": "{{ '/opt/airflow/logs/dbt_quality/' ~ (run_id | replace(':', '_') | replace('+', '_')) }}",
+            "DBT_VARS": '{{ {"batch_id": run_id} | tojson }}',
+        },
         append_env=True,
     )
     publish = BashOperator(

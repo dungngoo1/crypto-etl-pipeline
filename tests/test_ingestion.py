@@ -31,6 +31,8 @@ class IngestionTests(unittest.TestCase):
         self.assertEqual(len(metadata), 3)
         self.assertIsNotNone(captured.tzinfo)
         self.assertNotIn("params", session.get.call_args_list[0].kwargs)
+        self.assertEqual(session.get.call_args_list[0].kwargs["timeout"], (10, 60))
+        self.assertEqual(session.get.call_args_list[1].kwargs["timeout"], (10, 60))
 
     def test_empty_and_error_payloads_fail(self):
         for payload in ([], {"code": -1, "msg": "error"}):

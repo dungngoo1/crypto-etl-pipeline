@@ -1,7 +1,6 @@
 """Capture every returned Binance ticker atomically, once per logical batch."""
 import argparse
 from datetime import datetime, timezone
-import logging
 import os
 
 import psycopg2
@@ -10,8 +9,9 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-logger = logging.getLogger(__name__)
+from pipeline_logging import configure_logging, get_context_logger
+from runtime_config import required_env
+
 
 
 def warehouse_connection():
@@ -20,7 +20,7 @@ def warehouse_connection():
         port=os.getenv("WAREHOUSE_PORT", "5432"),
         dbname=os.getenv("WAREHOUSE_DB", "crypto_dw"),
         user=os.getenv("WAREHOUSE_USER", "dw_user"),
-        password=os.environ["WAREHOUSE_PASSWORD"], connect_timeout=15,
+        password=required_env("WAREHOUSE_PASSWORD"), connect_timeout=15,
     )
 
 
@@ -57,7 +57,14 @@ def fetch_snapshot(session):
     missing = required - set(symbols)
     if missing:
         raise ValueError(f"Missing active spot tickers ({len(missing)}): {sorted(missing)[:20]}")
-    logger.info("Captured %d tickers; %d active spot symbols expected", len(tickers), len(required))
+    extract_logger = get_context_logger(
+        __name__,
+        stage="extract",
+        source="binance",
+        record_count=len(tickers),
+        active_symbol_count=len(required),
+    )
+    extract_logger.info("snapshot_captured")
     return tickers, metadata, captured_at
 
 
@@ -73,7 +80,9 @@ def load_to_bronze(records, metadata, batch_id, batch_timestamp, captured_at):
                 cur.execute("SELECT pg_advisory_xact_lock(8172401)")
                 cur.execute("SELECT 1 FROM bronze.ingestion_batches WHERE batch_id = %s", (batch_id,))
                 if cur.fetchone():
-                    logger.info("Batch %s already committed; keeping original snapshot", batch_id)
+                    get_context_logger(
+                        __name__, batch_id=batch_id, stage="raw_write", status="SKIPPED"
+                    ).info("batch_already_committed")
                     return False
                 execute_values(cur, """
                     INSERT INTO bronze.raw_crypto_tickers
@@ -85,7 +94,13 @@ def load_to_bronze(records, metadata, batch_id, batch_timestamp, captured_at):
                         (batch_id, batch_timestamp, captured_at, ticker_count)
                     VALUES (%s, %s, %s, %s)
                 """, (batch_id, batch_timestamp, captured_at, len(records)))
-        logger.info("Committed batch %s: %d tickers", batch_id, len(records))
+        get_context_logger(
+            __name__,
+            batch_id=batch_id,
+            stage="raw_write",
+            status="SUCCEEDED",
+            record_count=len(records),
+        ).info("batch_committed")
         return True
     finally:
         conn.close()
@@ -99,24 +114,37 @@ def parse_timestamp(value):
 
 
 def main():
+    configure_logging()
     now = datetime.now(timezone.utc)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--batch-id", default=f"manual__{now.isoformat()}")
     parser.add_argument("--batch-timestamp", default=now.isoformat())
     args = parser.parse_args()
-    timestamp = parse_timestamp(args.batch_timestamp)
-    conn = warehouse_connection()
     try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT 1 FROM bronze.ingestion_batches WHERE batch_id = %s", (args.batch_id,))
-            if cur.fetchone():
-                logger.info("Batch already committed: %s", args.batch_id)
-                return
-    finally:
-        conn.close()
-    with api_session() as session:
-        records, metadata, captured_at = fetch_snapshot(session)
-    load_to_bronze(records, metadata, args.batch_id, timestamp, captured_at)
+        timestamp = parse_timestamp(args.batch_timestamp)
+        conn = warehouse_connection()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1 FROM bronze.ingestion_batches WHERE batch_id = %s", (args.batch_id,))
+                if cur.fetchone():
+                    get_context_logger(
+                        __name__, batch_id=args.batch_id, stage="raw_write", status="SKIPPED"
+                    ).info("batch_already_committed")
+                    return
+        finally:
+            conn.close()
+        with api_session() as session:
+            records, metadata, captured_at = fetch_snapshot(session)
+        load_to_bronze(records, metadata, args.batch_id, timestamp, captured_at)
+    except Exception as exc:
+        get_context_logger(
+            __name__,
+            batch_id=args.batch_id,
+            stage="ingestion",
+            status="FAILED",
+            error_type=type(exc).__name__,
+        ).exception("pipeline_failed")
+        raise
 
 
 if __name__ == "__main__":
