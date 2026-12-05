@@ -17,7 +17,7 @@
 | DAG | dbt run rồi dbt test cuối | source freshness → dbt build → publish GA | Kiểm tra trở thành điều kiện thật trước serving |
 | DAG | Có thể chồng DAG run | max_active_runs=1 | Tránh rebuild cùng bảng/artifact đồng thời |
 | Dockerfile | pip mỗi lần container khởi động | Cài lúc build, dbt venv riêng | Khởi động ổn định hơn và tách dependency Airflow/dbt |
-| requirements-dbt.txt | File yêu cầu và Compose không khớp | Ghim core 1.12.5 / adapter 1.11.0 | Cùng phiên bản đã dùng kiểm thử SQL local |
+| requirements-dbt.txt | File yêu cầu và Compose không khớp | Ghim core 1.10.15 / adapter 1.10.0 | Tương thích Python 3.10 và đã được xác nhận trong CI; giữ dbt trong virtualenv riêng `/opt/dbt` |
 | docker-compose.yml | Thiếu metadata volume | airflow_metadata named volume | Giữ database Airflow qua các lần down/up |
 | docker-compose.yml + profiles.yml | Credentials hard-code | .env.example / environment | Cấu hình tập trung, không commit secrets thật |
 | docker-compose.yml | Bind toàn bộ interfaces | Bind localhost | Phù hợp demo local |
