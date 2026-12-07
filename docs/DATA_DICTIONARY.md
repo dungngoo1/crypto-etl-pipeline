@@ -14,7 +14,7 @@
 | token_key | text | MD5(symbol), khóa dimension cặp |
 | metric_key | text | MD5 biểu diễn có phân cách/độ dài của symbol và batch ID |
 
-Timestamp lưu có timezone; Power BI chuyển về UTC rồi mới bỏ timezone.
+Timestamp lưu có timezone; Streamlit hiển thị theo UTC. Không bỏ timezone trong tầng warehouse.
 
 ## Bronze
 
@@ -38,7 +38,7 @@ Timestamp lưu có timezone; Power BI chuyển về UTC rồi mới bỏ timezon
 | is_analytics_eligible | Cặp được đưa vào GA latest/history hay không |
 | exclusion_reason | missing_metadata / inactive / nonpositive_price / no_activity; NULL nếu đủ điều kiện |
 
-Các số đo giá/volume dùng numeric để giữ độ chính xác SQL. Semantic model Power BI dùng double cho biểu đồ; không dùng report này cho đối soát kế toán.
+Các số đo giá/volume dùng numeric để giữ độ chính xác SQL. Streamlit chuyển đổi số liệu cho mục đích hiển thị; dữ liệu dashboard không dùng cho đối soát kế toán.
 
 ## Gold dimension
 

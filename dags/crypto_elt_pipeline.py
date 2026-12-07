@@ -10,7 +10,7 @@ with DAG(
     default_args={"owner": "dungngo", "retries": 2, "retry_delay": timedelta(minutes=2),
                   "retry_exponential_backoff": True, "max_retry_delay": timedelta(minutes=15),
                   "email_on_failure": False, "email_on_retry": False},
-    description="All Binance spot tickers: Bronze -> Silver -> Gold -> tested GA -> Power BI",
+    description="All Binance spot tickers: Bronze -> Silver -> Gold -> tested GA -> Streamlit",
     schedule_interval="@hourly",
     start_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
     catchup=False, max_active_runs=1,
