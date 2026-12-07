@@ -101,7 +101,7 @@ dbt kiểm tra khóa unique/not-null, quan hệ fact-dim, grain Silver/GA, đố
 |---|---|
 | Python | 3.10 trong image Airflow |
 | Airflow | 2.8.1, LocalExecutor |
-| dbt-core / dbt-postgres | 1.12.5 / 1.11.0, virtualenv riêng `/opt/dbt` |
+| dbt-core / dbt-postgres | 1.10.15 / 1.10.0, virtualenv riêng `/opt/dbt` |
 | PostgreSQL | 15 |
 | Dependencies ingestion | requests 2.31.0, psycopg2-binary 2.9.9 |
 | Serving | Power BI Project (PBIP/PBIR), Import từ GA |
