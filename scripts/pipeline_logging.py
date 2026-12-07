@@ -1,10 +1,9 @@
 """Shared structured logging helpers for pipeline entrypoints."""
+
 import json
 import logging
 import sys
 from datetime import datetime, timezone
-from typing import TextIO
-
 
 _SENSITIVE_PARTS = ("password", "secret", "token", "api_key", "apikey")
 _RESERVED_FIELDS = set(logging.LogRecord(None, 0, "", 0, "", (), None).__dict__)

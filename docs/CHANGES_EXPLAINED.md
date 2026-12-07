@@ -13,7 +13,7 @@
 | dim_tokens.sql | REPLACE USDT, quote cố định | Đọc base/quote từ exchange metadata | Hỗ trợ ETHBTC, BTCUSDC, quote khác và symbol Unicode |
 | fact_market_metrics.sql | Khóa chứa thời gian nạp | Khóa symbol + batch_id theo định dạng xác định | Giữ grain ổn định; test unique tiếp tục bắt buộc |
 | models/ga/* | Chưa có | Overview theo batch/quote, latest tickers, symbol history | Cung cấp dữ liệu phân tích rõ grain và đơn vị |
-| scripts/publish_ga.py | Gold ghi trực tiếp trước test | GA candidate được test rồi copy trong transaction | BI giữ release cũ nếu build/test/publication lỗi |
+| scripts/publish_ga.py | Gold ghi trực tiếp trước test | GA candidate được test rồi copy trong transaction | Streamlit giữ release cũ nếu build/test/publication lỗi |
 | DAG | dbt run rồi dbt test cuối | source freshness → dbt build → publish GA | Kiểm tra trở thành điều kiện thật trước serving |
 | DAG | Có thể chồng DAG run | max_active_runs=1 | Tránh rebuild cùng bảng/artifact đồng thời |
 | Dockerfile | pip mỗi lần container khởi động | Cài lúc build, dbt venv riêng | Khởi động ổn định hơn và tách dependency Airflow/dbt |
@@ -25,7 +25,7 @@
 | README | Ảnh trong code fence | ER diagram Mermaid + preview có nhãn | Hiển thị trực tiếp và đúng kiến trúc mới |
 | README | Cam kết alert, uniqueness tuyệt đối | Mô tả task failure, MD5 và giới hạn thật | Tài liệu phải đúng hành vi triển khai |
 | tests + CI | Chưa có CI | Unit + PostgreSQL integration + lint | Kiểm chứng dữ liệu, retry và publication |
-| powerbi/* | Chưa có report | Hai trang PBIP/PBIR và semantic model | Có source dashboard chỉnh sửa được, không chỉ mô tả ý tưởng |
+| dashboard/* | Chưa có dashboard Python | Streamlit app đọc schema `ga` | Demo serving nhẹ, tái lập được bằng Python và không cần Power BI Desktop |
 
 ## Những quyết định có chủ đích
 
@@ -46,9 +46,9 @@
 ## Cần xác nhận trên máy triển khai
 
 - Docker build và Airflow UI với image Linux đã chọn.
-- Mở project trong Power BI Desktop, nhập credentials, Refresh và kiểm tra DAX/M/render.
+- Chạy Streamlit bằng `streamlit run dashboard/app.py`, nhập credentials PostgreSQL qua environment và đối chiếu dashboard với SQL trong `ga`.
 - Để pipeline chạy nhiều giờ để có đường lịch sử thật.
-- Nếu triển khai production: nâng cấp Airflow, khóa dependency bắc cầu, user BI chỉ đọc, secrets manager, retention/partitioning, monitoring và notification thật.
+- Nếu triển khai production: nâng cấp Airflow, khóa dependency bắc cầu, user dashboard chỉ đọc, secrets manager, retention/partitioning, monitoring và notification thật.
 
 Ảnh rời ở root được chuyển vào `docs/legacy-star-schema.png` để lưu tham khảo lịch sử; sơ đồ hiện hành nằm trong README.
 

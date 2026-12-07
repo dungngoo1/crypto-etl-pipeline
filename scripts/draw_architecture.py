@@ -52,9 +52,9 @@ def header(width, height, title, description):
 
 def main():
     ASSETS.mkdir(parents=True, exist_ok=True)
-    s = header(1920, 1020, "Crypto Market ELT architecture", "All Binance Spot tickers to immutable Bronze, typed Silver, Gold star schema, tested GA and Power BI.")
+    s = header(1920, 1020, "Crypto Market ELT architecture", "All Binance Spot tickers to immutable Bronze, typed Silver, Gold star schema, tested GA and Streamlit.")
     s += [text(60, 82, "CRYPTO MARKET / DATA PLATFORM", 38, weight=700),
-          text(60, 125, "All Binance Spot tickers · Immutable batches · Tested analytics · Power BI", 22, "#60778D")]
+          text(60, 125, "All Binance Spot tickers · Immutable batches · Tested analytics · Streamlit", 22, "#60778D")]
     s += [rect(310, 170, 1240, 108, "#FFFFFF"),
           logo("airflow", 334, 191, 60),
           text(414, 215, "Apache Airflow", 25, weight=700),
@@ -94,11 +94,11 @@ def main():
     for start, end in [(780, 815), (1010, 1045), (1240, 1275)]:
         s.append(arrow(start, 520, end, 520))
     s += [text(604, 689, "GA candidate → tests pass → atomic publish; failed runs preserve the last successful GA release.", 17, "#526B80")]
-    s += [rect(1600, 386, 260, 268), logo("powerbi", 1697, 409, 68),
-          text(1730, 512, "POWER BI", 25, weight=700, anchor="middle"),
-          text(1730, 550, "Market snapshot", 19, "#60778D", anchor="middle"),
-          text(1730, 582, "History + coverage", 19, "#60778D", anchor="middle"),
-          text(1730, 619, "One quote per volume KPI", 16, "#60778D", anchor="middle"),
+    s += [rect(1600, 386, 260, 268),
+          text(1730, 470, "STREAMLIT", 25, "#0D9488", weight=700, anchor="middle"),
+          text(1730, 520, "Market snapshot", 19, "#60778D", anchor="middle"),
+          text(1730, 552, "History + coverage", 19, "#60778D", anchor="middle"),
+          text(1730, 602, "Reads published GA", 16, "#60778D", anchor="middle"),
           arrow(1550, 520, 1595, 520)]
     s += [rect(60, 768, 1800, 160),
           logo("docker", 87, 802, 69), text(178, 818, "Docker Compose", 23, weight=700),
@@ -113,13 +113,13 @@ def main():
           "</svg>"]
     (ASSETS / "architecture.svg").write_text("\n".join(s), encoding="utf-8")
 
-    s = header(1920, 560, "Crypto ELT technology stack", "Logos and roles of Binance, Python, Airflow, PostgreSQL, dbt, Docker, GitHub Actions and Power BI.")
+    s = header(1920, 560, "Crypto ELT technology stack", "Logos and roles of Binance, Python, Airflow, PostgreSQL, dbt, Docker, GitHub Actions and Streamlit.")
     s += [text(60, 72, "TECHNOLOGY STACK", 32, weight=700),
           text(60, 110, "One clear responsibility for each component", 20, "#60778D")]
     cards = [("binance", "Binance Spot", "Market data source"), ("python", "Python", "Capture + publish"),
              ("airflow", "Apache Airflow", "Orchestration"), ("postgresql", "PostgreSQL", "Medallion warehouse"),
              ("dbt", "dbt", "Transform + test"), ("docker", "Docker Compose", "Local infrastructure"),
-             ("githubactions", "GitHub Actions", "Continuous integration"), ("powerbi", "Power BI", "Analytics + reporting")]
+             ("githubactions", "GitHub Actions", "Continuous integration"), ("python", "Streamlit", "Serving dashboard")]
     for i, (name, title, desc) in enumerate(cards):
         x = 60 + (i % 4) * 455
         y = 156 + (i // 4) * 180

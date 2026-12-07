@@ -42,7 +42,6 @@ jobs:
           PY
       - run: dbt parse --project-dir dbt_project --profiles-dir dbt_project --vars '{"batch_id":"fixture__integration"}'
       - run: python scripts/smoke_pipeline.py
-      - run: python scripts/validate_powerbi.py
       - name: Upload dbt quality artifacts
         if: always()
         uses: actions/upload-artifact@v4

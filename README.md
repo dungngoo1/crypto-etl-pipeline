@@ -1,6 +1,6 @@
 # Crypto Market Data ELT Pipeline
 
-**English summary:** An hourly ELT pipeline captures every ticker returned by Binance Spot's 24-hour endpoint, preserves raw snapshots in PostgreSQL, validates transformations with dbt, and publishes an analytics serving layer for Power BI.
+**English summary:** An hourly ELT pipeline captures every ticker returned by Binance Spot's 24-hour endpoint, preserves raw snapshots in PostgreSQL, validates transformations with dbt, and publishes a validated analytics serving layer consumed by Streamlit.
 
 Pipeline thu thập **toàn bộ tickers API Binance Spot trả về**, không dùng watchlist. Dữ liệu đi qua **Bronze → Silver → Gold → GA**, điều phối bằng Airflow. GA là tầng tổng hợp/phục vụ phân tích sau Gold theo thiết kế của dự án; đây là phần mở rộng, không phải tầng bắt buộc của Medallion.
 
@@ -21,10 +21,10 @@ flowchart LR
     C --> T{"dbt build + tests pass"}
     T --> P["Publish in one PostgreSQL transaction"]
     P --> GA[("GA<br/>Last successful release")]
-    GA --> BI["Power BI<br/>Snapshot + history"]
+    GA --> BI["Streamlit<br/>Snapshot + history"]
 ```
 
-Nếu ingestion, freshness hoặc dbt build thất bại, Airflow không chạy bước publish. BI tiếp tục đọc release GA thành công trước đó; card tuổi snapshot giúp nhận ra dữ liệu cũ. **Chưa có SMTP/Slack/on-failure notification**; lỗi được thể hiện qua trạng thái task và logs Airflow.
+Nếu ingestion, freshness hoặc dbt build thất bại, Airflow không chạy bước publish. Streamlit tiếp tục đọc release GA thành công trước đó; card tuổi snapshot giúp nhận ra dữ liệu cũ. **Chưa có SMTP/Slack/on-failure notification**; lỗi được thể hiện qua trạng thái task và logs Airflow.
 
 ## Phạm vi dữ liệu và ý nghĩa snapshot
 
@@ -50,7 +50,7 @@ Nếu ingestion, freshness hoặc dbt build thất bại, Airflow không chạy 
 | GA `symbol_history` | symbol + batch_id | Chuỗi giá/biến động của các snapshot đủ điều kiện |
 | GA `publication_status` | một hàng | Batch, captured_at và published_at của release đang phục vụ |
 
-`ga_candidate` là schema kỹ thuật để dbt build/test. Power BI chỉ đọc `ga`.
+`ga_candidate` là schema kỹ thuật để dbt build/test. Streamlit là consumer chính thức và chỉ đọc `ga`; Power BI không nằm trong runtime mặc định.
 
 ```mermaid
 erDiagram
@@ -104,7 +104,7 @@ dbt kiểm tra khóa unique/not-null, quan hệ fact-dim, grain Silver/GA, đố
 | dbt-core / dbt-postgres | 1.10.15 / 1.10.0, virtualenv riêng `/opt/dbt` |
 | PostgreSQL | 15 |
 | Dependencies ingestion | requests 2.31.0, psycopg2-binary 2.9.9 |
-| Serving | Power BI Project (PBIP/PBIR), Import từ GA |
+| Serving | Streamlit dashboard, đọc release từ PostgreSQL `ga` |
 
 Giữ Airflow theo phiên bản repo ban đầu để giới hạn phạm vi thay đổi. Không xem cấu hình demo này là cấu hình production đã được harden. Các dependency chính được ghim; toàn bộ dependency bắc cầu chưa được khóa bằng lockfile.
 
@@ -118,12 +118,14 @@ scripts/
   migrate_v2.sql             # giữ nguyên Bronze cũ trong bảng legacy
   publish_ga.py               # transaction publish GA
   smoke_pipeline.py           # integration test với dữ liệu giả lập
-  build_powerbi.py             # tái tạo source dashboard
-  validate_powerbi.py          # kiểm tra JSON schema Microsoft
+  build_powerbi.py             # artifact Power BI tùy chọn, không cần cho runtime mặc định
+  validate_powerbi.py          # kiểm tra schema Power BI tùy chọn, không chạy trong CI mặc định
+dashboard/
+  app.py                       # Streamlit dashboard chính thức
 dbt_project/
   models/{silver,gold,ga}/
   tests/
-powerbi/                       # project, semantic model, report và hướng dẫn
+powerbi/                       # artifact Power BI tùy chọn, không cần cho demo mặc định
 docs/                          # data dictionary, giải thích thay đổi, evidence
 tests/
 .github/workflows/ci.yml
@@ -149,10 +151,10 @@ docker compose ps
 Bash dùng `cp .env.example .env`. Không commit `.env`. Mật khẩu metadata Airflow được chèn vào URL kết nối; dùng giá trị URL-safe theo ghi chú trong example.
 
 - Airflow: [localhost:8080](http://localhost:8080), user/password lấy từ `.env`.
-- PostgreSQL cho Power BI: `localhost:5433`, database/user/password lấy từ `.env`.
+- PostgreSQL cho Streamlit: `localhost:5433`, database/user/password lấy từ `.env`.
 - Các port chỉ bind vào localhost.
 - Trong Airflow, unpause DAG `crypto_medallion_elt_pipeline`, rồi Trigger DAG để chạy ngay.
-- Mở Power BI sau khi task `publish_ga` thành công.
+- Sau khi task `publish_ga` thành công, chạy dashboard bằng `streamlit run dashboard/app.py`.
 
 ### Nâng cấp từ phiên bản watchlist cũ
 
@@ -232,17 +234,21 @@ Khi cần chạy lại:
 
 Phạm vi portfolio này chưa bao gồm alerting service, cloud secrets manager, production TLS, incremental dbt materialization, partitioning hoặc backup/PITR. Đây là các bước mở rộng sau khi reliability core được chứng minh bằng test.
 
-## Dashboard Power BI
+## Dashboard Streamlit
 
-Xem [xác nhận Docker/Airflow và kết nối MCP local](docs/RUNTIME_AND_MCP.md) để tiếp tục kiểm tra runtime trên Windows.
+Streamlit là serving và visualization layer chính thức của portfolio. Dashboard đọc release đã được kiểm tra từ schema `ga`; không gọi Binance trực tiếp và không đọc `ga_candidate`.
 
+Chạy sau khi PostgreSQL có ít nhất một batch đã publish:
 
-Mở [powerbi/CryptoMarket.pbip](powerbi/CryptoMarket.pbip); giữ nguyên các thư mục report và semantic model đi kèm. Xem [hướng dẫn kết nối/refresh](powerbi/README.md).
+```bash
+streamlit run dashboard/app.py
+```
+
+Các ảnh bên dưới là screenshot tĩnh để minh họa giao diện Streamlit; chúng không phải nguồn dữ liệu và không thay thế việc chạy ứng dụng.
 
 - **Market snapshot:** quote filter, KPI, top gainers/losers, bảng thanh khoản.
 - **History & coverage:** biểu đồ giá từng cặp, rolling quote volume theo snapshot, bảng coverage.
 - Không cần API key Binance; chỉ kết nối PostgreSQL GA bằng credentials local.
-- Import refresh không tự chạy theo Airflow. Nếu publish lên Power BI Service, cần cấu hình gateway/lịch refresh phù hợp.
 
 ![Hình ảnh Dashboard dữ liệu thật chụp từ Streamlit: Biểu đồ thay đổi % trong 24h, Biểu đồ hiển thị top 10 coin tăng/giảm mạnh nhất trong 24h](docs/dashboard_1.png)
 
@@ -259,8 +265,8 @@ Mở [powerbi/CryptoMarket.pbip](powerbi/CryptoMarket.pbip); giữ nguyên các 
 - [Các sửa đổi và lý do](docs/CHANGES_EXPLAINED.md)
 - [Kết quả kiểm chứng](docs/VALIDATION.md)
 - [Binance REST API](https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md)
-- [Power BI PBIR](https://learn.microsoft.com/en-us/power-bi/developer/projects/projects-report)
-- [Power Query PostgreSQL](https://learn.microsoft.com/en-us/power-query/connectors/postgresql)
+- [Streamlit documentation](https://docs.streamlit.io/)
+- [PostgreSQL documentation](https://www.postgresql.org/docs/)
 
 ## Tác giả
 
