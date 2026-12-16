@@ -20,6 +20,19 @@ Timestamp lưu có timezone; Streamlit hiển thị theo UTC. Không bỏ timezo
 
 `raw_crypto_tickers`: symbol + batch_id là primary key. `raw_payload` là JSON ticker nguyên bản; `metadata_payload` là exchangeInfo.symbols entry của cùng symbol, hoặc {} khi không có. `ingestion_batches.ticker_count` là số ticker API trả về; manifest commit cùng raw rows.
 
+| Bảng / cột | Ý nghĩa |
+|---|---|
+| raw_crypto_tickers.symbol | Cặp giao dịch (một phần PK) |
+| raw_crypto_tickers.batch_id | Batch chứa bản ghi (một phần PK) |
+| raw_crypto_tickers.raw_payload | JSONB ticker 24h nguyên bản từ API |
+| raw_crypto_tickers.metadata_payload | JSONB exchangeInfo entry, `{}` nếu thiếu |
+| raw_crypto_tickers.batch_timestamp | Nhãn lịch chạy của batch |
+| raw_crypto_tickers.ingested_at | Thời điểm thu thập, dùng chung cả batch |
+| ingestion_batches.batch_id | PK; Airflow run_id hoặc batch thủ công |
+| ingestion_batches.batch_timestamp | Nhãn lịch chạy |
+| ingestion_batches.captured_at | Thời điểm thu thập; cột freshness của dbt source |
+| ingestion_batches.ticker_count | Số ticker API trả về (> 0) |
+
 ## Silver / Gold fact
 
 | Cột | Đơn vị / ý nghĩa |
@@ -61,3 +74,21 @@ Các số đo giá/volume dùng numeric để giữ độ chính xác SQL. Strea
 | publication_status | Một hàng định danh release GA hiện tại |
 
 Volume không additive theo thời gian vì cửa sổ chồng lấn. Không cộng khác quote. Không có market cap, USD normalization, calendar OHLC hoặc exact hourly traded volume trong nguồn hiện tại.
+
+## Nguồn gốc dữ liệu (lineage)
+
+![Data lineage: bảng, grain, khóa và cổng kiểm soát từ Binance Spot API đến Streamlit](assets/data-lineage.png)
+
+Luồng lineage đầy đủ: `Binance /ticker/24hr` + `/exchangeInfo` → `bronze.raw_crypto_tickers` / `ingestion_batches` → `silver.stg_crypto_tickers` → `gold.dim_tokens` + `gold.fact_market_metrics` → `ga_candidate.{latest_tickers,market_overview,symbol_history}` → (dbt build & test pass) → `ga.{latest_tickers,market_overview,symbol_history,publication_status}` → `dashboard/app.py`. Sơ đồ gốc: [`docs/assets/data-lineage.svg`](assets/data-lineage.svg); tạo lại bằng `python scripts/draw_architecture.py`.
+
+### ga_candidate (schema kỹ thuật của dbt)
+
+`ga_candidate` cùng cấu trúc với `ga` nhưng chỉ là kết quả build/test trước khi publish; nó **không** dành cho reader. `scripts/publish_ga.py` kiểm tra manifest batch, ba mart cùng `batch_id`, rồi `DELETE + INSERT` nội dung `ga` trong một transaction.
+
+| Bảng | Grain | Nguồn |
+|---|---|---|
+| ga_candidate.latest_tickers | symbol (theo batch chỉ định) | `fact_market_metrics` |
+| ga_candidate.market_overview | batch_id + quote_asset | `fact_market_metrics` |
+| ga_candidate.symbol_history | symbol + batch_id | `fact_market_metrics` (`ingested_at <= captured_at`) |
+
+Volume không additive theo thời gian vì cửa sổ chồng lấn. Không cộng khác quote. Không có market cap, USD normalization, calendar OHLC hoặc exact hourly traded volume trong nguồn hiện tại. Evidence lịch sử (định dạng sinh khác stack hiện tại) nằm trong `docs/evidence/`.

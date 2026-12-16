@@ -8,6 +8,7 @@ image và dbt-core 1.10.15 / dbt-postgres 1.10.0.
 ## Kiểm chứng tự động
 
 ```bash
+ruff check scripts tests dags dashboard --select E9,F63,F7,F82
 python -m unittest discover -s tests -v
 dbt parse --project-dir dbt_project --profiles-dir dbt_project --vars '{"batch_id":"fixture__integration"}'
 python scripts/smoke_pipeline.py   # chỉ chạy trên database disposable đã init

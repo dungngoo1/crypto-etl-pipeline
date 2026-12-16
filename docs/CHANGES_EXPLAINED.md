@@ -22,10 +22,10 @@
 | docker-compose.yml + profiles.yml | Credentials hard-code | .env.example / environment | Cấu hình tập trung, không commit secrets thật |
 | docker-compose.yml | Bind toàn bộ interfaces | Bind localhost | Phù hợp demo local |
 | migrate_v2.sql | Chưa có đường nâng cấp | Giữ bảng raw cũ dạng legacy | Không xóa lịch sử, không gán giả metadata cho dữ liệu cũ |
-| README | Ảnh trong code fence | ER diagram Mermaid + preview có nhãn | Hiển thị trực tiếp và đúng kiến trúc mới |
+| README | Ảnh trong code fence | ER diagram Mermaid + 3 ảnh Streamlit thật (`docs/dashboard_1..3.png`) + SVG/PNG đồng bộ | Tài liệu khớp 100% với giao diện và kiến trúc Streamlit hiện hành |
 | README | Cam kết alert, uniqueness tuyệt đối | Mô tả task failure, MD5 và giới hạn thật | Tài liệu phải đúng hành vi triển khai |
-| tests + CI | Chưa có CI | Unit + PostgreSQL integration + lint | Kiểm chứng dữ liệu, retry và publication |
-| dashboard/* | Chưa có dashboard Python | Streamlit app đọc schema `ga` | Demo serving nhẹ, tái lập được bằng Python và không cần Power BI Desktop |
+| tests + CI | Chưa có CI | Lint (`scripts`, `tests`, `dags`, `dashboard`) + Unit (`unittest`) + PostgreSQL integration | Kiểm chứng dữ liệu, retry, publication và biểu đồ dashboard |
+| dashboard/* | Chưa có dashboard Python | Streamlit app đọc `ga` (`latest_tickers`, `market_overview`, `symbol_history`) + `.streamlit/config.toml` | Demo serving nhẹ, đầy đủ snapshot + lịch sử + coverage, tái lập bằng Python |
 
 ## Những quyết định có chủ đích
 

@@ -30,11 +30,11 @@ TOP_VOLUME_POOL = 100  # top tăng/giảm chỉ xét N cặp có volume cao nh�
 
 
 @st.cache_data(ttl=60)
-def query(sql: str) -> pd.DataFrame:
+def query(sql: str, params=None) -> pd.DataFrame:
     conn = psycopg2.connect(**DB)
     cur = conn.cursor()
     try:
-        cur.execute(sql)
+        cur.execute(sql, params)
         cols = [d[0] for d in cur.description]
         return pd.DataFrame(cur.fetchall(), columns=cols)
     finally:
@@ -82,6 +82,27 @@ def show_table(df: pd.DataFrame, p: dict) -> None:
     st.dataframe(disp.style.apply(paint, subset=["Thay đổi 24h"]), width="stretch")
 
 
+def show_coverage_table(overview: pd.DataFrame) -> None:
+    cov = overview.sort_values("active_pairs", ascending=False).copy()
+    disp = pd.DataFrame(
+        {
+            "Quote asset": cov["quote_asset"],
+            "Cặp trả về": cov["returned_pairs"].map(lambda v: f"{int(v):,}"),
+            "Đủ điều kiện": cov["active_pairs"].map(lambda v: f"{int(v):,}"),
+            "Bị loại": cov["excluded_pairs"].map(lambda v: f"{int(v):,}"),
+            "Tăng ▲": cov["advancing_pairs"].map(lambda v: f"{int(v):,}"),
+            "Giảm ▼": cov["declining_pairs"].map(lambda v: f"{int(v):,}"),
+            "TB thay đổi 24h": cov["avg_change_percent_24h"].map(
+                lambda v: "n/a" if pd.isna(v) else f"{float(v):+.2f}%"
+            ),
+            "Quote volume 24h": cov["volume_quote_24h"].map(
+                lambda v: "0" if pd.isna(v) else f"{float(v):,.0f}"
+            ),
+        }
+    )
+    st.dataframe(disp, hide_index=True, width="stretch")
+
+
 # ---------- Tiêu đề & trạng thái release ----------
 head_l, head_r = st.columns([5, 1])
 head_l.title("Crypto Market Snapshot")
@@ -127,7 +148,18 @@ overview = query(
     "SELECT * FROM ga.market_overview "
     "WHERE batch_id = (SELECT batch_id FROM ga.publication_status)"
 )
-overview = to_num(overview, ["returned_pairs", "active_pairs", "excluded_pairs"])
+overview = to_num(
+    overview,
+    [
+        "returned_pairs",
+        "active_pairs",
+        "excluded_pairs",
+        "advancing_pairs",
+        "declining_pairs",
+        "avg_change_percent_24h",
+        "volume_quote_24h",
+    ],
+)
 
 k1, k2, k3, k4, k5 = st.columns(5)
 k1.metric("Cặp Binance trả về", f"{int(overview['returned_pairs'].sum()):,}")
@@ -150,66 +182,114 @@ if tickers.empty:
     st.info("Bảng `ga.latest_tickers` đang trống.")
     st.stop()
 
-# ---------- Bộ lọc (một hàng phía trên biểu đồ) ----------
+# ---------- Bộ lọc chung ----------
 quotes = tickers["quote_asset"].value_counts().index.tolist()
-default = quotes.index("USDT") if "USDT" in quotes else 0
+default_q = quotes.index("USDT") if "USDT" in quotes else 0
 f1, f2 = st.columns([1, 2])
-quote = f1.selectbox("Quote asset", quotes, index=default)
+quote = f1.selectbox("Quote asset", quotes, index=default_q)
 scheme = f2.radio("Bảng màu tăng/giảm", list(C.SCHEMES), horizontal=True)
 p = C.palette(scheme, theme_mode())
 
 sel = tickers[tickers["quote_asset"] == quote]
 pool = sel.sort_values("volume_rank").head(TOP_VOLUME_POOL)
 
-# ---------- Độ rộng thị trường của quote đã chọn ----------
-n = len(sel)
-n_up = int((sel["chg"] > 0).sum())
-n_down = int((sel["chg"] < 0).sum())
-n_flat = n - n_up - n_down
-b1, b2, b3, b4 = st.columns(4)
-b1.metric(f"Cặp tăng ▲ ({quote})", f"{n_up:,} ({n_up / n:.0%})")
-b2.metric(f"Cặp giảm ▼ ({quote})", f"{n_down:,} ({n_down / n:.0%})")
-b3.metric("Đi ngang (0%)", f"{n_flat:,} ({n_flat / n:.0%})")
-b4.metric("Trung vị thay đổi 24h", f"{sel['chg'].median():+.2f}%")
-
-st.markdown(
-    f'<span style="color:{p["up"]}">■</span> Tăng ▲ &nbsp;&nbsp; '
-    f'<span style="color:{p["down"]}">■</span> Giảm ▼ &nbsp;&nbsp; '
-    f'<span style="color:{p["flat"]}">■</span> Đi ngang (0%)',
-    unsafe_allow_html=True,
+# ---------- Điều hướng chế độ xem ----------
+view = st.segmented_control(
+    "Chế độ xem",
+    ["Tổng quan thị trường", "Lịch sử theo batch", "Bảng số liệu & Coverage"],
+    default="Tổng quan thị trường",
+    label_visibility="collapsed",
 )
+if view is None:
+    view = "Tổng quan thị trường"
 
-# ---------- Biểu đồ ----------
-c1, c2 = st.columns(2)
-with c1:
-    st.subheader("Phân bố thay đổi 24h")
-    st.caption(f"Số cặp {quote} theo mức thay đổi; ≥10% và ≤-10% được gộp ở hai đầu.")
-    st.altair_chart(C.histogram(sel, p), width="stretch")
-with c2:
-    st.subheader("Top tăng / giảm mạnh nhất")
-    st.caption(f"Chỉ xét {TOP_VOLUME_POOL} cặp {quote} có volume cao nhất.")
-    st.altair_chart(C.movers(pool, p), width="stretch")
+if view == "Tổng quan thị trường":
+    n = len(sel)
+    n_up = int((sel["chg"] > 0).sum())
+    n_down = int((sel["chg"] < 0).sum())
+    n_flat = n - n_up - n_down
+    b1, b2, b3, b4 = st.columns(4)
+    b1.metric(f"Cặp tăng ▲ ({quote})", f"{n_up:,} ({n_up / n:.0%})")
+    b2.metric(f"Cặp giảm ▼ ({quote})", f"{n_down:,} ({n_down / n:.0%})")
+    b3.metric("Đi ngang (0%)", f"{n_flat:,} ({n_flat / n:.0%})")
+    b4.metric("Trung vị thay đổi 24h", f"{sel['chg'].median():+.2f}%")
 
-st.subheader("Top 10 theo quote volume")
-st.caption("Độ dài thanh là volume, màu là hướng thay đổi 24h.")
-st.altair_chart(C.top_volume(sel, p), width="stretch")
-
-# ---------- Bảng số liệu ----------
-with st.expander("Xem bảng số liệu"):
-    st.markdown("**Coverage theo quote asset**")
-    st.dataframe(
-        overview.sort_values("active_pairs", ascending=False).drop(columns=["batch_id"]),
-        hide_index=True,
-        width="stretch",
+    st.markdown(
+        f'<span style="color:{p["up"]}">■</span> Tăng ▲ &nbsp;&nbsp; '
+        f'<span style="color:{p["down"]}">■</span> Giảm ▼ &nbsp;&nbsp; '
+        f'<span style="color:{p["flat"]}">■</span> Đi ngang (0%)',
+        unsafe_allow_html=True,
     )
-    st.markdown(f"**Top 10 theo quote volume ({quote})**")
+
+    c1, c2 = st.columns(2)
+    with c1:
+        st.subheader("Phân bố thay đổi 24h")
+        st.caption(f"Số cặp {quote} theo mức thay đổi; ≥10% và ≤-10% được gộp ở hai đầu.")
+        st.altair_chart(C.histogram(sel, p), width="stretch")
+    with c2:
+        st.subheader("Top tăng / giảm mạnh nhất")
+        st.caption(f"Chỉ xét {TOP_VOLUME_POOL} cặp {quote} có volume cao nhất.")
+        st.altair_chart(C.movers(pool, p), width="stretch")
+
+    st.subheader(f"Top 10 theo quote volume ({quote})")
+    st.caption("Độ dài thanh là volume, màu là hướng thay đổi 24h.")
+    st.altair_chart(C.top_volume(sel, p), width="stretch")
+
+elif view == "Lịch sử theo batch":
+    ordered_symbols = sel.sort_values("volume_rank")["symbol"].tolist()
+    preferred = f"BTC{quote}"
+    default_sym = ordered_symbols.index(preferred) if preferred in ordered_symbols else 0
+    sym = st.selectbox("Cặp giao dịch (sắp theo quote volume giảm dần)", ordered_symbols, index=default_sym)
+
+    hist_df = query(
+        "SELECT batch_id, ingested_at, current_price, price_change_percent_24h, volume_quote_24h "
+        "FROM ga.symbol_history WHERE symbol = %s ORDER BY ingested_at",
+        (sym,),
+    )
+    hist_df = to_num(
+        hist_df, ["current_price", "price_change_percent_24h", "volume_quote_24h"]
+    ).rename(columns={"price_change_percent_24h": "chg"})
+
+    if hist_df.empty:
+        st.info(f"Chưa có dữ liệu trong `ga.symbol_history` cho cặp `{sym}` của release hiện tại.")
+    else:
+        hist_df["ingested_at"] = pd.to_datetime(hist_df["ingested_at"], utc=True)
+        latest_h = hist_df.iloc[-1]
+        p_min = float(hist_df["current_price"].min())
+        p_max = float(hist_df["current_price"].max())
+        h1, h2, h3, h4 = st.columns(4)
+        h1.metric(f"Giá gần nhất ({sym})", C.price_txt(float(latest_h["current_price"])))
+        h2.metric("Biên độ quan sát (Min – Max)", f"{C.price_txt(p_min)} – {C.price_txt(p_max)}")
+        h3.metric("Thay đổi 24h gần nhất", C.arrow_pct(float(latest_h["chg"])))
+        h4.metric("Số snapshot đã publish", f"{len(hist_df):,}")
+
+        if len(hist_df) < 2:
+            st.info("Hiện mới có 1 batch được publish. Cần ít nhất 2 batch để hiển thị đường xu hướng.")
+
+        hc1, hc2 = st.columns(2)
+        with hc1:
+            st.subheader(f"Diễn biến giá {sym}")
+            st.caption("Giá khớp gần nhất tại thời điểm thu thập từng batch (UTC).")
+            st.altair_chart(C.symbol_history_price(hist_df, p), width="stretch")
+        with hc2:
+            st.subheader(f"Biến động rolling 24h ({sym})")
+            st.caption("Phần trăm thay đổi 24h theo từng snapshot trong `ga.symbol_history`.")
+            st.altair_chart(C.symbol_history_change(hist_df, p), width="stretch")
+
+else:
+    st.subheader("Coverage theo quote asset")
+    st.caption("Toàn bộ quote asset trong batch đang publish (từ `ga.market_overview`).")
+    show_coverage_table(overview)
+
+    st.subheader(f"Top 10 theo quote volume ({quote})")
     show_table(sel.sort_values("volume_rank").head(10), p)
+
     t1, t2 = st.columns(2)
     with t1:
-        st.markdown("**Top 10 tăng mạnh nhất**")
+        st.subheader("Top 10 tăng mạnh nhất")
         show_table(pool.nlargest(10, "chg"), p)
     with t2:
-        st.markdown("**Top 10 giảm mạnh nhất**")
+        st.subheader("Top 10 giảm mạnh nhất")
         show_table(pool.nsmallest(10, "chg"), p)
 
 st.caption(

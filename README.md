@@ -6,8 +6,9 @@ Pipeline thu thập **toàn bộ tickers API Binance Spot trả về**, không d
 
 ## Kiến trúc hệ thống
 
-![Kiến trúc all-ticker ELT và tầng GA](docs/assets/architecture.svg)
+![Kiến trúc all-ticker ELT: Binance → Bronze → Silver → Gold → GA → Streamlit](docs/assets/architecture.png)
 
+<sub>Sơ đồ gốc có thể chỉnh sửa: [`docs/assets/architecture.svg`](docs/assets/architecture.svg) · tạo lại bằng `python scripts/draw_architecture.py`.</sub>
 
 ```mermaid
 flowchart LR
@@ -21,10 +22,29 @@ flowchart LR
     C --> T{"dbt build + tests pass"}
     T --> P["Publish in one PostgreSQL transaction"]
     P --> GA[("GA<br/>Last successful release")]
-    GA --> BI["Streamlit<br/>Snapshot + coverage"]
+    GA --> BI["Streamlit<br/>Snapshot + history + coverage"]
 ```
 
 Nếu ingestion, freshness hoặc dbt build thất bại, Airflow không chạy bước publish. Streamlit tiếp tục đọc release GA thành công trước đó; card tuổi snapshot giúp nhận ra dữ liệu cũ. **Chưa có SMTP/Slack/on-failure notification**; lỗi được thể hiện qua trạng thái task và logs Airflow.
+
+## Data lineage (từ API đến biểu đồ)
+
+![Data lineage: bảng, grain, khóa và cổng kiểm soát từ Binance Spot API qua Bronze, Silver, Gold, GA candidate, GA đến Streamlit](docs/assets/data-lineage.png)
+
+<sub>Sơ đồ gốc có thể chỉnh sửa: [`docs/assets/data-lineage.svg`](docs/assets/data-lineage.svg) · tạo lại bằng `python scripts/draw_architecture.py`.</sub>
+
+Mỗi cột trong lineage đối chiếu trực tiếp với model/thư viện thật trong repo:
+
+| Chặng | Nguồn dữ liệu | Khóa / grain | Cổng kiểm soát |
+|---|---|---|---|
+| 01 · Source | `scripts/ingest_market_data.py` gọi `GET /api/v3/ticker/24hr` + `GET /api/v3/exchangeInfo` | mỗi `symbol` trả về (Spot) | không truyền `symbol`; giữ mọi bản ghi kể cả inactive |
+| 02 · Bronze | `bronze.raw_crypto_tickers` + `bronze.ingestion_batches` | PK `(symbol, batch_id)` | raw + manifest commit cùng transaction; `ON CONFLICT DO NOTHING`; freshness 75m warn / 120m err |
+| 03 · Silver | `silver.stg_crypto_tickers` | `(symbol, batch_id)` | ép kiểu, giữ mili giây, gắn `is_analytics_eligible` + `exclusion_reason`; test grain & coverage |
+| 04 · Gold | `gold.dim_tokens` + `gold.fact_market_metrics` | `token_key = md5(symbol)`; `metric_key = md5(len:symbol:batch_id)` | FK fact→dim, not-null, unique, dải giá trị |
+| 05 · GA candidate | `ga_candidate.{latest_tickers,market_overview,symbol_history}` | symbol / (batch_id, quote) / (symbol, batch_id) | `dbt build` + test; `check_requested_batch`; fail thì `publish_ga` không chạy |
+| 06 · GA → Streamlit | `ga.*` + `ga.publication_status` | release đang phục vụ (singleton) | publish 1 transaction DELETE+INSERT; Streamlit chỉ đọc `ga`, cảnh báo snapshot > 120 phút |
+
+Các bảo đảm lineage (batch immutability, eligibility & grain, atomic publish, serving isolation) được vẽ chi tiết ở dải dưới cùng của sơ đồ.
 
 ## Phạm vi dữ liệu và ý nghĩa snapshot
 
@@ -71,6 +91,33 @@ erDiagram
         numeric volume_quote_24h
         boolean is_analytics_eligible
     }
+    FACT_MARKET_METRICS ||--o{ LATEST_TICKERS : symbol_batch
+    FACT_MARKET_METRICS ||--o{ SYMBOL_HISTORY : symbol_batch
+    LATEST_TICKERS {
+        text symbol PK
+        text batch_id
+        text quote_asset
+        int gain_rank
+        int volume_rank
+    }
+    SYMBOL_HISTORY {
+        text symbol PK
+        text batch_id PK
+        numeric current_price
+        numeric price_change_percent_24h
+    }
+    MARKET_OVERVIEW {
+        text batch_id PK
+        text quote_asset PK
+        int returned_pairs
+        int active_pairs
+        int excluded_pairs
+    }
+    PUBLICATION_STATUS {
+        text batch_id PK
+        timestamptz captured_at
+        timestamptz published_at
+    }
 ```
 
 ### Chất lượng và điều kiện phân tích
@@ -94,7 +141,9 @@ dbt kiểm tra khóa unique/not-null, quan hệ fact-dim, grain Silver/GA, đố
 
 ## Tech stack
 
-![Logo và vai trò các công nghệ](docs/assets/tech-stack.svg)
+![Logo và vai trò các công nghệ: Binance, Python, Airflow, PostgreSQL, dbt, Docker, GitHub Actions, Streamlit](docs/assets/tech-stack.png)
+
+<sub>Sơ đồ gốc có thể chỉnh sửa: [`docs/assets/tech-stack.svg`](docs/assets/tech-stack.svg) · tạo lại bằng `python scripts/draw_architecture.py`.</sub>
 
 
 | Thành phần | Phiên bản / cách dùng |
@@ -122,12 +171,17 @@ scripts/
   validate_powerbi.py          # kiểm tra schema Power BI tùy chọn, không chạy trong CI mặc định
 dashboard/
   app.py                       # Streamlit dashboard chính thức
+  charts.py                    # Biểu đồ Altair + formatters (độc lập để test)
+  requirements.txt             # Dependencies cho dashboard
+.streamlit/config.toml         # Theme mặc định (light) và toolbar gọn
 dbt_project/
   models/{silver,gold,ga}/
   tests/
 powerbi/                       # sinh bởi scripts/build_powerbi.py (không commit), tùy chọn
-docs/                          # data dictionary, giải thích thay đổi, evidence
-tests/
+docs/                          # data dictionary, runtime, validation, screenshots
+  assets/                      # architecture / data-lineage / tech-stack (SVG + PNG) + icons
+  evidence/                    # evidence tham khảo lịch sử (xem evidence/README.md)
+tests/                         # unit tests (DAG, ingestion, logging, config, charts)
 .github/workflows/ci.yml
 Dockerfile
 docker-compose.yml
@@ -244,26 +298,27 @@ Chạy sau khi PostgreSQL có ít nhất một batch đã publish:
 streamlit run dashboard/app.py
 ```
 
-Các ảnh bên dưới là screenshot tĩnh để minh họa giao diện Streamlit; chúng không phải nguồn dữ liệu và không thay thế việc chạy ứng dụng.
+Các ảnh bên dưới được chụp trực tiếp từ ứng dụng Streamlit chạy với dữ liệu live trong PostgreSQL `ga` (cửa sổ 2720 px, chế độ xem 3 tab); chúng chỉ dùng để minh họa giao diện và không thay thế việc chạy ứng dụng.
 
-- **Market snapshot:** quote filter, KPI, top gainers/losers, bảng thanh khoản.
-- **Coverage:** bảng coverage theo quote asset của batch đang publish. Bảng `ga.symbol_history` đã sẵn sàng cho biểu đồ lịch sử nhưng dashboard hiện chưa hiển thị.
+- **Tổng quan thị trường:** chọn quote asset, chuyển đổi bảng màu (hỗ trợ chế độ an toàn mù màu), KPI release & độ rộng thị trường, biểu đồ phân bố thay đổi 24h, top tăng/giảm mạnh nhất (trong top 100 volume) và top 10 theo quote volume.
+- **Lịch sử theo batch (`ga.symbol_history`):** chọn cặp giao dịch trong quote đang lọc để theo dõi diễn biến giá và biến động rolling 24h qua các snapshot đã publish.
+- **Bảng số liệu & Coverage:** bảng coverage toàn bộ quote asset (`ga.market_overview`) cùng bảng Top 10 theo quote volume, Top 10 tăng và Top 10 giảm mạnh nhất.
 - Không cần API key Binance; chỉ kết nối PostgreSQL GA bằng credentials local.
 
-![Hình ảnh Dashboard dữ liệu thật chụp từ Streamlit: Biểu đồ thay đổi % trong 24h, Biểu đồ hiển thị top 10 coin tăng/giảm mạnh nhất trong 24h](docs/dashboard_1.png)
+![Streamlit Dashboard — Tổng quan thị trường: KPI release, độ rộng thị trường, phân bố thay đổi 24h, top tăng/giảm và top 10 quote volume](docs/dashboard_1.png)
 
+![Streamlit Dashboard — Lịch sử theo batch (ga.symbol_history): diễn biến giá và biến động rolling 24h của cặp BTCUSDT qua các snapshot](docs/dashboard_2.png)
 
-![Biểu đồ thể hiện top 10 cặp coin tăng giảm trong vòng 24h dựa theo tổng volume](docs/dashboard_2.png)
-
-
-![Biểu đồ thay đổi % trong 24h, Biểu đồ hiển thị top 10 coin tăng/giảm mạnh nhất trong 24h, Biểu đồ thể hiện top 10 cặp coin tăng giảm trong vòng 24h dựa theo tổng volume theo dữ liệu dạng Bảng](docs/dashboard_3.png)
+![Streamlit Dashboard — Bảng số liệu & Coverage theo quote asset, Top 10 quote volume và Top 10 tăng/giảm mạnh nhất](docs/dashboard_3.png)
 
 
 ## Tài liệu và nguồn
 
 - [Data dictionary](docs/DATA_DICTIONARY.md)
+- [Data lineage diagram (SVG/PNG)](docs/assets/data-lineage.svg) và [evidence tham khảo](docs/evidence/README.md)
 - [Các sửa đổi và lý do](docs/CHANGES_EXPLAINED.md)
 - [Kết quả kiểm chứng](docs/VALIDATION.md)
+- [Xác nhận runtime Docker, Airflow và Streamlit](docs/RUNTIME_AND_MCP.md)
 - [Binance REST API](https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md)
 - [Streamlit documentation](https://docs.streamlit.io/)
 - [PostgreSQL documentation](https://www.postgresql.org/docs/)

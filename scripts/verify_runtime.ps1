@@ -82,7 +82,7 @@ FROM ga.publication_status p JOIN bronze.ingestion_batches b USING(batch_id);
         "compose", "exec", "-T", "postgres-warehouse", "sh", "-c", $RuntimePsql, "sh", $RuntimeQuery
     ) | Write-Host
     Write-Host "DAG success. Verify publication batch and counts in: $EvidenceDir"
-    Write-Host "This script has not opened or refreshed Power BI Desktop."
+    Write-Host "Run the Streamlit dashboard with: streamlit run dashboard/app.py"
 }
 finally {
     Pop-Location

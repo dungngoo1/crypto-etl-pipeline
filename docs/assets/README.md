@@ -1,10 +1,10 @@
 # Project illustrations
 
-- architecture.svg / architecture.png: source-to-dashboard architecture.
+- architecture.svg / architecture.png: source-to-dashboard architecture (Streamlit serving layer).
 - tech-stack.svg / tech-stack.png: eight technologies and their roles.
-- icons/: original vendor/community SVG artwork, source URLs in icons/SOURCES.json.
+- icons/: original vendor/community SVG artwork, source URLs in icons/SOURCES.json (`powerbi.svg` retained only for legacy reference).
 
-SVGs are self-contained, editable and render on GitHub. PNGs are 1920 pixels wide for presentations.
+SVGs are self-contained, editable and render on GitHub. PNGs are rendered at 1920 pixels wide directly from the current SVGs.
 
 Rebuild SVGs: python scripts/draw_architecture.py
 
