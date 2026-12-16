@@ -21,7 +21,7 @@ flowchart LR
     C --> T{"dbt build + tests pass"}
     T --> P["Publish in one PostgreSQL transaction"]
     P --> GA[("GA<br/>Last successful release")]
-    GA --> BI["Streamlit<br/>Snapshot + history"]
+    GA --> BI["Streamlit<br/>Snapshot + coverage"]
 ```
 
 Nếu ingestion, freshness hoặc dbt build thất bại, Airflow không chạy bước publish. Streamlit tiếp tục đọc release GA thành công trước đó; card tuổi snapshot giúp nhận ra dữ liệu cũ. **Chưa có SMTP/Slack/on-failure notification**; lỗi được thể hiện qua trạng thái task và logs Airflow.
@@ -125,7 +125,7 @@ dashboard/
 dbt_project/
   models/{silver,gold,ga}/
   tests/
-powerbi/                       # artifact Power BI tùy chọn, không cần cho demo mặc định
+powerbi/                       # sinh bởi scripts/build_powerbi.py (không commit), tùy chọn
 docs/                          # data dictionary, giải thích thay đổi, evidence
 tests/
 .github/workflows/ci.yml
@@ -223,7 +223,7 @@ run_id -> batch_id -> Bronze immutable -> dbt build/tests -> GA candidate -> ato
 | dbt quality/freshness failure | `publish_ga` không chạy; raw/Silver vẫn có evidence để điều tra |
 | Lỗi giữa lúc GA publish | PostgreSQL rollback toàn transaction; `ga.publication_status` vẫn trỏ tới release thành công trước đó |
 
-Mỗi log Python có JSON context tối thiểu gồm `batch_id`, `stage`, `status`, `record_count` hoặc `error_type`; payload và secret không ghi vào log. Với Airflow, dbt lưu `manifest.json` và `run_results.json` dưới `/opt/airflow/logs/dbt_quality/<sanitized-run-id>/`, còn CI upload `dbt_project/target/` khi có artifact.
+Mỗi log Python có JSON context tối thiểu gồm `batch_id`, `stage`, `status`, `record_count` hoặc `error_type`; payload và secret không ghi vào log. Với Airflow, dbt lưu `manifest.json` và `run_results.json` dưới `/opt/airflow/logs/dbt/<sanitized-run-id>/build_target/`, còn CI upload `dbt_project/target/` khi có artifact.
 
 Khi cần chạy lại:
 
@@ -247,7 +247,7 @@ streamlit run dashboard/app.py
 Các ảnh bên dưới là screenshot tĩnh để minh họa giao diện Streamlit; chúng không phải nguồn dữ liệu và không thay thế việc chạy ứng dụng.
 
 - **Market snapshot:** quote filter, KPI, top gainers/losers, bảng thanh khoản.
-- **History & coverage:** biểu đồ giá từng cặp, rolling quote volume theo snapshot, bảng coverage.
+- **Coverage:** bảng coverage theo quote asset của batch đang publish. Bảng `ga.symbol_history` đã sẵn sàng cho biểu đồ lịch sử nhưng dashboard hiện chưa hiển thị.
 - Không cần API key Binance; chỉ kết nối PostgreSQL GA bằng credentials local.
 
 ![Hình ảnh Dashboard dữ liệu thật chụp từ Streamlit: Biểu đồ thay đổi % trong 24h, Biểu đồ hiển thị top 10 coin tăng/giảm mạnh nhất trong 24h](docs/dashboard_1.png)

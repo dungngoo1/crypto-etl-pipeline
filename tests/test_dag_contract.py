@@ -54,7 +54,11 @@ class DagContractTests(unittest.TestCase):
 
     def test_dbt_build_uses_per_run_target_path(self):
         self.assertIn("--target-path", DAG_SOURCE)
-        self.assertIn("/opt/airflow/logs/dbt_quality", DAG_SOURCE)
+        self.assertIn("/opt/airflow/logs/dbt/", DAG_SOURCE)
+        self.assertIn("--log-path", DAG_SOURCE)
+        # DBT_TARGET is dbt's reserved profile-target env var, never a path.
+        self.assertNotIn('"DBT_TARGET"', DAG_SOURCE)
+        self.assertNotIn("$DBT_TARGET\"", DAG_SOURCE)
         self.assertIn("replace(':', '_')", DAG_SOURCE)
         self.assertIn("replace('+', '_')", DAG_SOURCE)
 

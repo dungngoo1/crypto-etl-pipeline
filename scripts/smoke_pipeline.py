@@ -101,6 +101,51 @@ def main():
         conn.close()
     publish(second_batch)
 
+    # Regression: an older batch must not silently overwrite a newer release.
+    run_dbt(BATCH_ID)
+    try:
+        publish(BATCH_ID)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Publishing an older batch must require allow_rollback")
+    publish(BATCH_ID, allow_rollback=True)
+    run_dbt(second_batch)
+    publish(second_batch)
+
+    # Regression: candidate marts that disagree about the batch must not publish.
+    conn = warehouse_connection()
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM ga_candidate.market_overview WHERE batch_id=%s", (second_batch,))
+    finally:
+        conn.close()
+    try:
+        publish(second_batch)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Candidate market_overview mismatch must fail publication")
+    run_dbt(second_batch)
+
+    # Regression: GA/candidate schema drift must fail loudly, not copy positionally.
+    conn = warehouse_connection()
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                cur.execute("ALTER TABLE ga_candidate.symbol_history ADD COLUMN drift_probe INTEGER")
+    finally:
+        conn.close()
+    try:
+        publish(second_batch)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Schema drift must fail publication")
+    run_dbt(second_batch)
+    publish(second_batch)
+
     quality_batch = "fixture__quality_failure"
     invalid_records = deepcopy(records)
     invalid_records[0]["lastPrice"] = "-1"
@@ -120,7 +165,8 @@ def main():
     finally:
         conn.close()
 
-    print("PASS: idempotency, coverage, quote isolation, milliseconds, preflight, rollback and quality gate")
+    print("PASS: idempotency, coverage, quote isolation, milliseconds, preflight, rollback, "
+          "candidate consistency, schema drift and quality gate")
 
 
 if __name__ == "__main__":
